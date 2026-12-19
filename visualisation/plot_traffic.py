@@ -1,11 +1,4 @@
-"""Plot the CSV files from the Nagel–Schreckenberg motorway simulation.
-
-Install: python3 -m pip install matplotlib
-Run:     python3 plot_traffic.py traffic_results --output motorway_traffic.png
-
-Accepts a results directory or the path to measurements.csv. Reads optional
-sibling files road_state.csv (queues) and events.csv (lane-closure shading).
-"""
+#Plot measurements from either motorway model using the shared CSV format.
 
 import argparse
 from bisect import bisect_right
@@ -22,6 +15,11 @@ from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 
 
+#default location of the NaSch output when no CSV path is given
+DEFAULT_RESULTS = Path(__file__).resolve().parents[1] / "results" / "nasch"
+
+
+#Assign each disruption scenario a consistent colour and line pattern.
 STYLES = {
     "baseline": ("#52647A", (0, (6, 3)), "All lanes open"),
     "speed-only": ("#126885", (0, (1, 2)), "Reduced limit only"),
@@ -48,6 +46,7 @@ CLOSURE_COLOUR = "#E8D8CB"
 def read_rows(path, required_columns):
     with path.open(newline="", encoding="utf-8-sig") as file:
         reader = csv.DictReader(file)
+        #validate the header before attempting to read the measurement columns
         missing = set(required_columns) - set(reader.fieldnames or ())
         if missing:
             raise ValueError(f"{path.name} is missing columns: {', '.join(sorted(missing))}")
@@ -57,9 +56,11 @@ def read_rows(path, required_columns):
 def load_measurements(path, section, lane, scenario_filter, seed_filter):
     required = ("section", "lane", "scenario", "seed", "window_start_s",
                 "window_end_s", "detector_m", *METRICS)
+    #group measurement windows by scenario and random seed
     runs = defaultdict(dict)
     detector_positions = set()
     for row in read_rows(path, required):
+        #Only plot the chosen section and lane; all lanes is a precomputed total.
         if row["section"] != section or row["lane"] != lane:
             continue
         scenario, seed = row["scenario"], int(row["seed"])
@@ -69,8 +70,10 @@ def load_measurements(path, section, lane, scenario_filter, seed_filter):
             continue
 
         start, end = int(row["window_start_s"]), int(row["window_end_s"])
+        #reject repeated measurement windows and invalid interval durations
         if end <= start or (start, end) in runs[scenario, seed]:
             raise ValueError(f"Invalid or repeated window for {scenario}, seed {seed}: {start}–{end}")
+        #read missing measurements as None instead of treating them as zero
         values = tuple(float(row[key]) if row[key].strip() else None for key in METRICS)
         runs[scenario, seed][start, end] = values
         detector_positions.add(float(row["detector_m"]))
@@ -81,7 +84,7 @@ def load_measurements(path, section, lane, scenario_filter, seed_filter):
 
 
 def load_queues(path, runs):
-    """Average the per-second queue extent within each measurement window."""
+    #average the second by second queue data inside each measurement interval
     intervals = {key: sorted(windows) for key, windows in runs.items()}
     starts = {key: [window[0] for window in windows] for key, windows in intervals.items()}
     totals = defaultdict(lambda: [0.0, 0])
@@ -91,9 +94,11 @@ def load_queues(path, runs):
         if key not in intervals:
             continue
         time_s = int(row["step_start_s"])
+        #locate the measurement window containing this second
         index = bisect_right(starts[key], time_s) - 1
         if index >= 0:
             window = intervals[key][index]
+            #Ensure the queue sample belongs to this reporting interval.
             if time_s < window[1]:
                 tally = totals[key, window]
                 tally[0] += float(row["upstream_queue_extent_m"])
@@ -104,7 +109,7 @@ def load_queues(path, runs):
 
 
 def load_closure_periods(path, runs):
-    """Only shade closure schedules that agree across runs of their scenario."""
+    #Shade closures only when all runs of a scenario share the same schedule.
     block_rules = defaultdict(set)
     required = ("scenario", "seed", "rule", "rule_start_s", "rule_end_s")
     for row in read_rows(path, required):
@@ -112,13 +117,15 @@ def load_closure_periods(path, runs):
         if row["rule"] == "block" and key in runs:
             block_rules[key].add((int(row["rule_start_s"]), int(row["rule_end_s"])))
 
+    #collect closure periods for the scenarios present in the plot
     periods = set()
     for scenario in {key[0] for key in runs}:
         schedules = {frozenset(block_rules[key]) for key in runs if key[0] == scenario}
+        #Shade a closure only if every seed follows the same schedule.
         if len(schedules) == 1:
             periods.update(schedules.pop())
 
-    # Merge overlaps so concurrent rules do not darken the shaded interval.
+    #merge overlapping closures to avoid double shading
     merged = []
     for start, end in sorted(periods):
         if merged and start <= merged[-1][1]:
@@ -133,6 +140,7 @@ def group_by_scenario(runs, queues):
     for key, windows in runs.items():
         scenario, _ = key
         for window, values in windows.items():
+            #collect observations across seeds at the same simulated time
             buckets = grouped[scenario][window]
             for bucket, value in zip(buckets, (*values, queues.get((key, window)))):
                 if value is not None:
@@ -145,11 +153,13 @@ def draw_plot(grouped, periods, section, lane, runs, detector_positions, output)
         SCENARIO_ORDER.index(name) if name in SCENARIO_ORDER else len(SCENARIO_ORDER), name
     ))
     has_queue = any(buckets[3] for windows in grouped.values() for buckets in windows.values())
+    #determine if at least one metric has several independent observations
     has_range = any(len(values) > 1 for windows in grouped.values()
                     for buckets in windows.values() for values in buckets)
     all_windows = [window for windows in grouped.values() for window in windows]
     plot_start = min(start for start, _ in all_windows)
     plot_end = max(end for _, end in all_windows)
+    #clip the closure shading to the selected plot time range
     periods = [(max(start, plot_start), min(end, plot_end)) for start, end in periods
                if start < plot_end and end > plot_start]
     legend_wraps = len(scenarios) + bool(periods) > 4
@@ -185,6 +195,7 @@ def draw_plot(grouped, periods, section, lane, runs, detector_positions, output)
         axis.yaxis.set_major_locator(MaxNLocator(nbins=4))
         axis.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
 
+        #draw the physical lane closure before adding the time series
         for start, end in periods:
             axis.axvspan(start / 60, end / 60, color=CLOSURE_COLOUR, alpha=0.42, linewidth=0)
 
@@ -195,9 +206,11 @@ def draw_plot(grouped, periods, section, lane, runs, detector_positions, output)
             if not any(samples):
                 continue
             colour, style, label = STYLES.get(scenario, (f"C{i % 10}", "-", scenario))
+            #Calculate the mean and observed range across seeds for each time window.
             average = [mean(values) if values else float("nan") for values in samples]
             low = [min(values) if values else float("nan") for values in samples]
             high = [max(values) if values else float("nan") for values in samples]
+            #shaded variation is the observed min to max range, not a confidence interval
             axis.fill_between(times, low, high, color=colour, alpha=0.09, linewidth=0)
             line, = axis.plot(times, average, label=label, color=colour,
                               linestyle=style, linewidth=1.9, solid_capstyle="round",
@@ -214,6 +227,7 @@ def draw_plot(grouped, periods, section, lane, runs, detector_positions, output)
         axis.set_xlabel("Simulation time (min)", labelpad=7)
         axis.xaxis.set_major_locator(MaxNLocator(nbins=6))
 
+    #label the figure with the actual number of plotted replications
     seed_counts = {scenario: sum(key[0] == scenario for key in runs) for scenario in scenarios}
     if len(set(seed_counts.values())) == 1:
         n = next(iter(seed_counts.values()))
@@ -248,21 +262,25 @@ def draw_plot(grouped, periods, section, lane, runs, detector_positions, output)
     plt.close(fig)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv", nargs="?", type=Path, default=Path("traffic_results"),
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Plot motorway speed, flow, density and queue extent from CSV results."
+    )
+    parser.add_argument("csv", nargs="?", type=Path, default=DEFAULT_RESULTS,
                         help="results directory or measurements CSV")
-    parser.add_argument("--output", type=Path, default=Path("motorway_traffic.png"),
+    parser.add_argument("--output", type=Path, default=DEFAULT_RESULTS / "motorway_traffic.png",
                         help="figure path, e.g. motorway_traffic.png or motorway_traffic.pdf")
     parser.add_argument("--section", choices=SECTIONS, default="work_zone")
     parser.add_argument("--lane", choices=LANES, default="all_lanes")
     parser.add_argument("--scenario", action="append", help="select a scenario; repeat to compare")
     parser.add_argument("--seed", type=int, help="plot one specific seed")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
+    #accept either the results directory or a specific measurements CSV
     measurements = args.csv / "measurements.csv" if args.csv.is_dir() else args.csv
-    if args.csv == Path("traffic_results") and not args.csv.exists():
+    if args.csv == DEFAULT_RESULTS and not args.csv.exists():
         measurements = args.csv / "measurements.csv"
+    #load queue and event information from the same simulation directory if available
     road_state = measurements.with_name("road_state.csv")
     events = measurements.with_name("events.csv")
     if args.output.resolve() in {measurements.resolve(), road_state.resolve(), events.resolve()}:

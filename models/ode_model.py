@@ -1,7 +1,7 @@
 """Deterministic ODE model of the three-lane motorway (cars only). Python 3.10+, numpy + scipy.
 
-Run: python3 ode_model.py --scenario compare
-Plot: python3 plot_traffic.py ode_results --output ode_traffic.png
+Run: python3 -m models.ode_model --scenario compare
+Plot: python3 -m visualisation.plot_ode
 
 Each lane of each 50 m section is one cell holding N vehicles (continuous).
 The model is deterministic, so every row has seed 0. Integration is split at each event time; 
@@ -400,7 +400,7 @@ def main():
     parser.add_argument("--peak-demand", type=float, default=4200, help="vehicles/hour from 360 to 1200 s")
     parser.add_argument("--closed-lane", choices=LANES, default="left")
     parser.add_argument("--roadworks-limit", type=float, default=50, help="posted limit in mph")
-    parser.add_argument("--output-dir", type=Path, default=Path("ode_results"))
+    parser.add_argument("--output-dir", type=Path, default=Path(__file__).resolve().parents[1] / "results" / "ode")
     args = parser.parse_args()
 
     if min(args.duration, args.window) < 1:

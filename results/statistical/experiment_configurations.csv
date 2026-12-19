@@ -1,0 +1,5 @@
+configuration,description,demand_veh_per_h,hgv_fraction,replications,first_seed,last_seed,analysis_section,analysis_start_s,analysis_end_s,report_scenario
+A1,"Cars, baseline demand",2106.0,0.0,30,42,71,work_zone,600,1050,roadworks
+A2,"Cars, peak demand",4046.0,0.0,30,42,71,work_zone,600,1050,roadworks
+B1,"Mixed, baseline demand",2106.0,0.06567,30,42,71,work_zone,600,1050,roadworks
+B2,"Mixed, peak demand",4046.0,0.06567,30,42,71,work_zone,600,1050,roadworks
