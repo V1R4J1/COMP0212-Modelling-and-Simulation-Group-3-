@@ -45,6 +45,10 @@ PARAMETERS = {
 }
 FACTORS = (0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3)
 
+# Shorter reporting sections, used to see how speed changes along the road
+PROFILE_EDGES = tuple(range(0, ode.ROAD_END_M + 1, 50))
+PROFILE_NAMES = tuple(str(start) for start in PROFILE_EDGES[:-1])
+
 
 def section_rows(rows, section):
     return [row for row in rows if row["section"] == section and row["lane"] == "all_lanes"]
@@ -87,6 +91,21 @@ def run_ode(job):
     settings = ode.Settings(base_demand_vph=demand, peak_demand_vph=demand)
     rows, _, _, _ = ode.simulate(scenario, settings)
     return summarise(rows)
+
+
+def run_profile(job):
+    """Mean speed in each 50 m of road while the lane is closed. A seed of None runs the ODE."""
+    demand, seed = job
+    model = ode if seed is None else nasch
+    original = model.SECTION_EDGES, model.SECTION_NAMES
+    model.SECTION_EDGES, model.SECTION_NAMES = PROFILE_EDGES, PROFILE_NAMES
+    settings = model.Settings(base_demand_vph=demand, peak_demand_vph=demand)
+    if model is ode:
+        rows, _, _, _ = ode.simulate("roadworks", settings)
+    else:
+        rows, _, _, _ = nasch.simulate("roadworks", settings, seed)
+    model.SECTION_EDGES, model.SECTION_NAMES = original
+    return [closure_average(rows, name)["speed"] for name in PROFILE_NAMES]
 
 
 def read_csv(path):
@@ -149,6 +168,20 @@ def closure_timeseries(ode_runs, nasch_runs, demands):
                     "ode": window[column], "nasch_mean": mean,
                     "nasch_lower": mean - half, "nasch_upper": mean + half,
                 })
+    return rows
+
+
+def speed_profile(pool, demands):
+    """Speed along the road in both models during the closure."""
+    rows = []
+    for code, demand in demands.items():
+        ode_speeds, *nasch_speeds = pool.map(run_profile, [(demand, seed) for seed in (None, *SEEDS)])
+        for i, start in enumerate(PROFILE_EDGES[:-1]):
+            _, mean, _, half, _ = interval([speeds[i] for speeds in nasch_speeds])
+            rows.append({
+                "configuration": code, "section_start_m": start, "ode": ode_speeds[i],
+                "nasch_mean": mean, "nasch_lower": mean - half, "nasch_upper": mean + half,
+            })
     return rows
 
 
@@ -225,6 +258,7 @@ def main():
         comparison = compare_scenarios(ode_runs)
         write_csv(args.output / "ode_vs_nasch.csv", comparison)
         write_csv(args.output / "closure_timeseries.csv", closure_timeseries(ode_runs, nasch_runs, demands))
+        write_csv(args.output / "speed_profile.csv", speed_profile(pool, demands))
         write_csv(args.output / "lane_density.csv", lane_density(demands["A2"]))
         write_csv(args.output / "demand_sweep.csv", demand_sweep(pool, nasch_runs, nasch_demands, ode_demands))
         reference, _ = ode_runs["A2", "roadworks"]
