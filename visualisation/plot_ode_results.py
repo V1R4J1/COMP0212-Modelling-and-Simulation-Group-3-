@@ -100,6 +100,40 @@ def closure_figure(data, output, previews):
     save(fig, "ode_vs_stochastic_closure", output, previews)
 
 
+def profile_figure(data, output, previews):
+    """Speed along the road in both models while the lane is closed."""
+    rows = read(data / "speed_profile.csv")
+    fig, axes = plt.subplots(1, 2, figsize=(8.0, 4.4), sharex=True, sharey=True)
+    fig.subplots_adjust(left=0.09, right=0.975, top=0.69, bottom=0.14, wspace=0.10)
+    axes[0].set_title(f"Baseline demand ({BASELINE:,.0f} veh/h)", pad=9)
+    axes[1].set_title(f"Peak demand ({PEAK:,.0f} veh/h)", pad=9)
+    for axis, code in zip(axes, ("A1", "A2")):
+        points = select(rows, configuration=code)
+        position = column(points, "section_start_m") + 25  # middle of each section
+        axis.axvspan(ode.WORK_START_M, ode.WORK_END_M, color=CLOSURE_COLOR, linewidth=0, zorder=0)
+        axis.fill_between(position, column(points, "nasch_lower"), column(points, "nasch_upper"),
+                          color=NASCH_COLOR, alpha=0.2, linewidth=0)
+        axis.plot(position, column(points, "nasch_mean"), color=NASCH_COLOR, linewidth=1.6,
+                  marker="o", markersize=3.5)
+        axis.plot(position, column(points, "ode"), color=ODE_COLOR, linewidth=1.8, linestyle=DASHED)
+        axis.set_xlim(1000, 1900)
+        axis.set_xticks(range(1000, 1801, 200))
+        axis.set_ylim(0, 120)
+        axis.xaxis.set_major_formatter(THOUSANDS)
+        grid(axis)
+    axes[0].set_ylabel("Mean speed (km/h)")
+    fig.supxlabel("Position along motorway (m)", y=0.02, fontsize=11)
+
+    handles = [
+        Line2D([], [], color=ODE_COLOR, linewidth=1.8, linestyle=DASHED, label="ODE"),
+        Line2D([], [], color=NASCH_COLOR, linewidth=1.6, marker="o", markersize=3.5, label="Stochastic"),
+        Patch(facecolor=CLOSURE_COLOR, label="Closed stretch of left lane"),
+    ]
+    add_heading(fig, 0.09, "Where the two models differ in speed",
+                "All lanes, 600 to 1,050 s | 50 m sections | Stochastic mean and 95% CI (n = 30)", handles)
+    save(fig, "ode_speed_profile", output, previews)
+
+
 def density_figure(data, output, previews):
     """ODE density along each lane at peak demand."""
     rows = read(data / "lane_density.csv")
@@ -237,6 +271,7 @@ def sensitivity_figure(data, output, previews):
 
 FIGURES = {
     "closure": closure_figure,
+    "profile": profile_figure,
     "density": density_figure,
     "demand": demand_figure,
     "sensitivity": sensitivity_figure,
