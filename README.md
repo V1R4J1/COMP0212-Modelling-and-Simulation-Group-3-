@@ -8,7 +8,7 @@ Ibrahim Syawwal Sofian, Viraj Naker and Zeina Hosni
 
 This project investigates how traffic demand, motorway restrictions and vehicle composition affect traffic speed, flow, density and congestion. It compares a stochastic microscopic Nagel–Schreckenberg (NaSch) cellular automaton with a deterministic macroscopic ordinary differential equation (ODE) model.
 
-The microscopic model simulates individual cars and HGVs, while the ODE model represents traffic using continuous vehicle counts within road sections. Both generate measurements in a compatible CSV format to support comparison. The additional stochastic experiments assess replication uncertainty, HGV inclusion and sensitivity to model assumptions.
+The microscopic model simulates individual cars and HGVs, while the ODE model represents traffic using continuous vehicle counts within road sections. Both generate measurements in a compatible CSV format to support comparison. The additional stochastic experiments assess replication uncertainty, HGV inclusion and sensitivity to model assumptions. The ODE experiments compare the two models during a lane closure and test the ODE parameters.
 
 ## Repository guide
 
@@ -20,6 +20,7 @@ The microscopic model simulates individual cars and HGVs, while the ODE model re
 | [`data/m1_4771a_2017-02-08.csv`](data/m1_4771a_2017-02-08.csv) | Bundled MIDAS detector data |
 | [`experiments/run_statistical_analysis.py`](experiments/run_statistical_analysis.py) | Runs the four stochastic configurations and calculates statistics |
 | [`experiments/run_sensitivity_analysis.py`](experiments/run_sensitivity_analysis.py) | Varies behavioural parameters relative to configuration B2 |
+| [`experiments/run_ode_analysis.py`](experiments/run_ode_analysis.py) | Compares the ODE model with the stochastic model and varies the ODE parameters |
 | [`visualisation/`](visualisation/) | Plotting scripts for the two models and the report experiments |
 | [`results/`](results/) | Report figures, summary statistics and generated simulation data |
 | [`requirements.txt`](requirements.txt) | Python dependencies |
@@ -143,7 +144,7 @@ python3 -m visualisation.plot_ode
 
 Results are written to `results/ode/`. The scenarios supported by the ODE model are `baseline`, `speed-only`, `roadworks` and `compare`. The deterministic model accepts the same demand, duration, reporting interval, closed lane and speed restriction inputs as the equivalent stochastic scenarios. For comparison with a constant demand statistical configuration, set both demand inputs to 2,106 or both to 4,046 and use cars only in the stochastic model.
 
-Use `python3 -m models.ode_model --help` to view the available options.
+Use `python3 -m models.ode_model --help` to view the available options. The comparison with the stochastic model is described in Section 5.
 
 ## 3. Stochastic statistical experiments
 
@@ -205,6 +206,47 @@ python3 -m visualisation.plot_sensitivity
 
 The sensitivity output contains mean work zone speed, throughput, mean maximum upstream queue extent and recovery time. The statistics CSV includes absolute means, standard deviations, Student t intervals, percentage changes relative to B2 and paired bootstrap 95% intervals based on 20,000 resamples.
 
+## 5. ODE comparison and sensitivity
+
+These experiments compare the ODE model with the stochastic model using cars only and constant demand. Results are averaged over the lane closure interval, 600 to 1,050 seconds, unless stated otherwise.
+
+| Experiment | Description |
+| --- | --- |
+| Comparison | Work zone speed, flow and density for A1 and A2 under the three motorway conditions |
+| Time series | Both models in each 30 second interval of the roadworks scenario |
+| Speed profile | Mean speed in each 50 m of road during the closure |
+| Lane density | ODE density in each lane and 50 m section at peak demand, every 10 seconds |
+| Demand sweep | Both models as demand increases to 5,500 veh/h |
+| Parameter sensitivity | Each fitted or assumed ODE parameter varied by up to 30% at peak demand |
+
+The stochastic results use the same 30 seeds as Section 3. The demand sweep runs the stochastic model at eight demands from 2,106 to 5,500 veh/h, and the ODE model every 100 veh/h from 2,000 veh/h.
+
+The sensitivity analysis multiplies one parameter at a time by 0.7 to 1.3 in steps of 0.1. Its reference is configuration A2, because the ODE model does not include HGVs.
+
+| Parameter | Name in `ode_model.py` | Reference |
+| --- | --- | ---: |
+| Backward wave speed | `WAVE_SPEED` | 3.72 m/s |
+| Lane change time | `LANE_CHANGE_S` | 10 s |
+| Merge bias | `MERGE_BIAS` | 1 |
+| Keep left bias | `KEEP_LEFT_BIAS` | 0.1 |
+| Queue release time | `QUEUE_RELEASE_S` | 5 s |
+
+To reproduce the results and figures, run
+
+```bash
+python3 -m experiments.run_ode_analysis
+python3 -m visualisation.plot_ode_results
+```
+
+The first command runs 300 stochastic simulations, 240 for the comparison and demand sweep and 60 for the speed profile. This takes a few minutes. It reads the summaries in `results/statistical/`, which are included in the repository, and stops if its A1 and A2 runs do not match them. The results are written to `results/ode_analysis/`, with the PDF figures in `results/ode_analysis/figures/`. Use a separate directory to keep the supplied results.
+
+```bash
+python3 -m experiments.run_ode_analysis --output results/ode_new
+python3 -m visualisation.plot_ode_results --data results/ode_new
+```
+
+Add `--only` with `closure`, `profile`, `density`, `demand` or `sensitivity` to redraw a single figure, and `--preview-dir` to save PNG copies.
+
 ## Output files and measurements
 
 The model and experiment scripts generate the following files. The experiment outputs record the seed and configuration, permitting the statistics to be reproduced from the underlying data.
@@ -221,6 +263,12 @@ The model and experiment scripts generate the following files. The experiment ou
 | `replicate_recovery.csv` and `queue_recovery.csv` | Maximum upstream queue extent, recovery times and uncertainty |
 | `statistical_reliability.tex` | LaTeX summary table for the report |
 | `sensitivity_replications.csv` and `sensitivity_statistics.csv` | Sensitivity records and summaries, including paired uncertainty estimates |
+| `ode_vs_nasch.csv` | ODE results next to the stochastic means, with percentage differences |
+| `closure_timeseries.csv` | Both models in every reporting interval of the roadworks scenario |
+| `speed_profile.csv` | Mean speed of both models in each 50 m of road during the closure |
+| `lane_density.csv` | ODE density by lane, position and time at peak demand |
+| `demand_sweep.csv` | Closure averages of both models at each demand |
+| `ode_sensitivity.csv` | ODE results and percentage changes for each parameter value |
 
 The queue metric identifies connected slow vehicles upstream of the bottleneck, using speeds of at most 10 mph and gaps of up to 100 m between successive vehicles. It is bounded by the modelled road length. The entrance waiting queue is recorded separately. Recovery is the start of the first period lasting 30 consecutive seconds without an upstream queue following lane reopening. Missing recovery values indicate that recovery was not observed before the simulation ended.
 
@@ -232,12 +280,20 @@ The queue metric identifies connected slow vehicles upstream of the bottleneck, 
 | Paired percentage effects of HGV inclusion | `results/statistical/improved_figures/hgv_effects_ci.pdf` |
 | Upstream queue formation and recovery | `results/statistical/improved_figures/upstream_queue_ci.pdf` |
 | Behavioural sensitivity across three parameters | `results/sensitivity/sensitivity_analysis.pdf` |
+| Speed along the motorway in both models | `results/ode_analysis/figures/ode_speed_profile.pdf` |
+| ODE density in each lane | `results/ode_analysis/figures/ode_lane_density.pdf` |
+| Both models at increasing demand | `results/ode_analysis/figures/ode_demand_sweep.pdf` |
+| Sensitivity of the ODE model | `results/ode_analysis/figures/ode_sensitivity.pdf` |
+
+An additional time series comparison, `ode_vs_stochastic_closure.pdf`, is saved in the same folder as the ODE figures but is not used in the report.
 
 The PDF figures can be inserted directly into LaTeX using the `graphicx` package. Generated summary CSVs and report figures can be shared in Git. Large raw experiment CSVs under `results/statistical/raw/` and ad hoc outputs under `results/nasch/` and `results/ode/` are excluded by `.gitignore`. They remain available locally when generated, and can be recreated using the commands above.
 
 ## Model assumptions and limitations
 
 The calibrated demand and HGV proxy describe one motorway detector and observation date. They provide real traffic inputs, while the roadwork schedule, vehicle movement parameters and queue definitions remain modelling assumptions. The sensitivity analysis measures variation within the tested parameter ranges and reference scenario. Interactions between parameters require further experiments. The deterministic model provides a cars only comparison against the corresponding stochastic configurations.
+
+The ODE model has no acceleration, so vehicles return to full speed immediately after merging. Its free flow speeds and wave speed were set using the stochastic model. Agreement between the two models is therefore partly built in and is not an independent validation.
 
 ## Troubleshooting
 
@@ -248,3 +304,6 @@ The calibrated demand and HGV proxy describe one motorway detector and observati
 | Statistical plotting cannot find the raw CSVs | Run the full statistical experiment first to generate the local raw data. |
 | Sensitivity analysis requires matching A2 and B2 results | Generate the standard 30 replication statistical experiment before running the sensitivity analysis. |
 | Sensitivity output already exists | Replot completed results, resume an incomplete run, or choose a separate output directory. |
+| ODE analysis reports that a run does not match | The stochastic model has changed since `results/statistical/` was generated. Run the full statistical experiment again first. |
+| ODE plotting cannot find a CSV | Run `python3 -m experiments.run_ode_analysis` first, or check the `--data` directory. |
+| Git shows changed ODE results after a rerun | Small rounding differences and new PDF files are expected. Use `git restore results/ode_analysis` to return to the supplied versions. |
